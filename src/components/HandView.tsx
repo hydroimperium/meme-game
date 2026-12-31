@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { ChevronRight, LogOut, Maximize2, X } from 'lucide-react';
-import type { ClientGameState } from '../lib/protocol.ts';
+import type { ClientGameState, TableCard } from '../lib/protocol.ts';
 import type { ConnectionStatus } from '../lib/p2p.ts';
+import { TableArena } from './TableArena.tsx';
+import { HearthstoneHand } from './HearthstoneHand.tsx';
 
 interface HandViewProps {
   game: ClientGameState;
@@ -9,6 +11,8 @@ interface HandViewProps {
   isHost: boolean;
   status: ConnectionStatus;
   onOpenCard: (cardId: string) => void;
+  onOpenTableCard: (entry: TableCard) => void;
+  onClearTable: () => void;
   onNextSituation: () => void;
   onLeaveRequest: () => void;
 }
@@ -19,6 +23,8 @@ export function HandView({
   isHost,
   status,
   onOpenCard,
+  onOpenTableCard,
+  onClearTable,
   onNextSituation,
   onLeaveRequest,
 }: HandViewProps) {
@@ -56,29 +62,33 @@ export function HandView({
         </header>
 
         {game.mode === 'app' && isReader && (
-          <section className="situation-box" aria-label="Твоя карточка ситуации">
+          <section
+            key={game.situationText}
+            className="situation-box situation-box--compact"
+            aria-label="Твоя карточка ситуации"
+          >
             <div className="situation-box__head">
-              <span className="section-label">Твой ход читать (и тоже кидаешь мем)</span>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="Развернуть ситуацию"
-                onClick={() => setExpandSituation(true)}
-              >
-                <Maximize2 size={16} />
-              </button>
+              <span className="section-label">Читаешь ты</span>
+              <div className="row" style={{ gap: 4 }}>
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--xs"
+                  onClick={onNextSituation}
+                >
+                  Далее
+                  <ChevronRight size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn icon-btn--sm"
+                  aria-label="Развернуть ситуацию"
+                  onClick={() => setExpandSituation(true)}
+                >
+                  <Maximize2 size={14} />
+                </button>
+              </div>
             </div>
-            <p className="situation-box__text">{game.situationText}</p>
-            <div className="situation-box__actions">
-              <button
-                type="button"
-                className="btn btn--secondary btn--sm btn--full"
-                onClick={onNextSituation}
-              >
-                Передать ход
-                <ChevronRight size={15} />
-              </button>
-            </div>
+            <p className="situation-box__text situation-box__text--compact">{game.situationText}</p>
           </section>
         )}
 
@@ -95,26 +105,18 @@ export function HandView({
           </div>
         )}
 
-        <main className="hand-grid" aria-label="Твоя рука мемов">
-          {game.handIds.map((cardId) => {
-            const url = cardUrls[cardId];
-            return (
-              <button
-                key={cardId}
-                type="button"
-                className="meme-tile"
-                onClick={() => onOpenCard(cardId)}
-                aria-label="Открыть мем на весь экран"
-              >
-                {url ? (
-                  <img src={url} alt="" className="meme-tile__img" draggable={false} />
-                ) : (
-                  <div className="meme-tile__skeleton" />
-                )}
-              </button>
-            );
-          })}
-        </main>
+        <TableArena
+          mode={game.mode}
+          table={game.table}
+          cardUrls={cardUrls}
+          onOpenTableCard={(cardId) => {
+            const entry = game.table.find((t) => t.cardId === cardId);
+            if (entry) onOpenTableCard(entry);
+          }}
+          onClearTable={onClearTable}
+        />
+
+        <HearthstoneHand handIds={game.handIds} cardUrls={cardUrls} onOpenCard={onOpenCard} />
       </div>
 
       {expandSituation && game.situationText && (
@@ -142,7 +144,7 @@ export function HandView({
               className="btn btn--secondary btn--full"
               onClick={() => setExpandSituation(false)}
             >
-              К руке
+              К столу
             </button>
             <button
               type="button"

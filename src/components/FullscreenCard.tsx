@@ -1,14 +1,15 @@
 import { useEffect } from 'react';
-import { ArrowLeft, Trash2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight } from 'lucide-react';
 import { useWakeLock } from '../lib/useWakeLock.ts';
 
 interface FullscreenCardProps {
   imageUrl: string | null;
+  authorName?: string | null;
   onBack: () => void;
-  onDiscard: () => void;
+  onNext?: () => void;
 }
 
-export function FullscreenCard({ imageUrl, onBack, onDiscard }: FullscreenCardProps) {
+export function FullscreenCard({ imageUrl, authorName, onBack, onNext }: FullscreenCardProps) {
   useWakeLock(true);
 
   useEffect(() => {
@@ -20,7 +21,9 @@ export function FullscreenCard({ imageUrl, onBack, onDiscard }: FullscreenCardPr
   }, [onBack]);
 
   return (
-    <div className="fullscreen-card" role="dialog" aria-modal="true" aria-label="Выбранный мем">
+    <div className="fullscreen-card" role="dialog" aria-modal="true" aria-label="Просмотр мема">
+      {authorName && <div className="fullscreen-card__author">{authorName}</div>}
+
       <div className="fullscreen-card__stage">
         {imageUrl ? (
           <img src={imageUrl} alt="Мем" className="fullscreen-card__img" draggable={false} />
@@ -29,15 +32,21 @@ export function FullscreenCard({ imageUrl, onBack, onDiscard }: FullscreenCardPr
         )}
       </div>
 
-      <div className="fullscreen-card__actions">
+      <div
+        className={`fullscreen-card__actions ${
+          onNext ? '' : 'fullscreen-card__actions--single'
+        }`}
+      >
         <button type="button" className="btn btn--secondary" onClick={onBack}>
           <ArrowLeft size={18} />
           Назад
         </button>
-        <button type="button" className="btn btn--danger" onClick={onDiscard}>
-          <Trash2 size={18} />
-          Сбросить
-        </button>
+        {onNext && (
+          <button type="button" className="btn btn--primary" onClick={onNext}>
+            Далее
+            <ArrowRight size={18} />
+          </button>
+        )}
       </div>
     </div>
   );

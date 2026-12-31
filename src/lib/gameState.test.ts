@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   HAND_SIZE,
   advanceTurn,
+  clearTable,
   createRoomState,
   discardCard,
   joinOrReconnectPlayer,
@@ -18,7 +19,7 @@ function makeIds(n: number): string[] {
 
 function assertDeckInvariant(state: ReturnType<typeof createRoomState>) {
   const seen = new Set<string>();
-  const all: string[] = [...state.deck, ...state.discard];
+  const all: string[] = [...state.deck, ...state.discard, ...state.table.map((t) => t.cardId)];
   for (const hand of Object.values(state.hands)) {
     all.push(...hand);
   }
@@ -49,6 +50,7 @@ test('deals unique 6-card hands with zero duplicates across players', () => {
   assert.equal(state.hands.p2.length, HAND_SIZE);
   assert.equal(state.hands.p3.length, HAND_SIZE);
   assert.equal(state.deck.length, 12);
+  assert.equal(state.table.length, 0);
   assertDeckInvariant(state);
 });
 
@@ -68,42 +70,59 @@ test('refuses to start if pack has fewer than players * 6 cards', () => {
   assert.equal(state.phase, 'lobby');
 });
 
-test('discard replaces card, preserves uniqueness, and reshuffles discard when deck empties', () => {
+test('playing a card puts it on the shared table with author name, keeps uniqueness, and clearTable moves it to discard', () => {
   let state = createRoomState({
     code: 'WXYZ',
     hostId: 'h',
     hostName: 'Артём',
     mode: 'physical',
-    allCardIds: makeIds(13), // 2 players * 6 = 12 in hands, 1 left in deck
+    allCardIds: makeIds(14), // 2 players * 6 = 12 in hands, 2 left in deck
     allSituations: [],
   });
   state = joinOrReconnectPlayer(state, 'p2', 'Дима').state;
   state = startGame(state).state;
-  assert.equal(state.deck.length, 1);
+  assert.equal(state.deck.length, 2);
 
-  // First discard takes the last card from deck.
+  // First play moves card to table and draws replacement.
   const firstPlayed = state.hands.h[0];
   let res = discardCard(state, 'h', firstPlayed);
   state = res.state;
-  assert.equal(res.toast, undefined);
   assert.equal(state.hands.h.length, HAND_SIZE);
   assert.equal(state.hands.h.includes(firstPlayed), false);
-  assert.equal(state.deck.length, 0);
-  assert.deepEqual(state.discard, [firstPlayed]);
+  assert.equal(state.table.length, 1);
+  assert.equal(state.table[0].cardId, firstPlayed);
+  assert.equal(state.table[0].playerName, 'Артём');
+  assert.ok(Math.abs(state.table[0].angle) >= 2 && Math.abs(state.table[0].angle) <= 6.5);
+  assert.equal(state.deck.length, 1);
+  assert.equal(state.discard.length, 0);
   assertDeckInvariant(state);
 
-  // Second discard triggers reshuffle of discard (excluding held cards).
+  // Second play by p2 adds a second card to table.
   const secondPlayed = state.hands.p2[2];
   res = discardCard(state, 'p2', secondPlayed);
   state = res.state;
+  assert.equal(state.table.length, 2);
+  assert.equal(state.table[1].playerName, 'Дима');
+  assert.equal(state.deck.length, 0);
+  assertDeckInvariant(state);
+
+  // Clearing table moves both played cards into discard.
+  state = clearTable(state);
+  assert.equal(state.table.length, 0);
+  assert.deepEqual(state.discard, [firstPlayed, secondPlayed]);
+  assertDeckInvariant(state);
+
+  // Next play triggers reshuffle of discard.
+  const thirdPlayed = state.hands.h[1];
+  res = discardCard(state, 'h', thirdPlayed);
+  state = res.state;
   assert.ok(res.toast);
-  assert.equal(state.hands.p2.length, HAND_SIZE);
-  assert.equal(state.hands.p2.includes(secondPlayed), false);
-  assert.equal(state.hands.p2.includes(firstPlayed), true);
+  assert.equal(state.table.length, 1);
+  assert.equal(state.table[0].cardId, thirdPlayed);
   assertDeckInvariant(state);
 });
 
-test('only current reader receives situationText in app mode and turn order moves properly', () => {
+test('only current reader receives situationText in app mode and advanceTurn clears the table', () => {
   let state = createRoomState({
     code: 'TEST',
     hostId: 'h',
@@ -124,6 +143,10 @@ test('only current reader receives situationText in app mode and turn order move
   );
 
   state = startGame(state).state;
+  state = discardCard(state, 'p3', state.hands.p3[0]).state;
+  state = discardCard(state, 'h', state.hands.h[0]).state;
+  assert.equal(state.table.length, 2);
+
   const viewP3 = projectForPlayer(state, 'p3');
   const viewH = projectForPlayer(state, 'h');
   const viewP2 = projectForPlayer(state, 'p2');
@@ -132,21 +155,25 @@ test('only current reader receives situationText in app mode and turn order move
   assert.ok(viewP3.situationText);
   assert.equal(viewH.situationText, null);
   assert.equal(viewP2.situationText, null);
+  assert.equal(viewP2.table.length, 2);
 
   // Non-reader non-host cannot advance turn.
   const denied = advanceTurn(state, 'p2');
   assert.ok(denied.error);
 
-  // Reader advances turn to next player (host 'h').
+  // Reader advances turn -> next reader ('h') and table swept to discard.
   const next = advanceTurn(state, 'p3');
   assert.equal(next.error, undefined);
   state = next.state;
+  assert.equal(state.table.length, 0);
+  assert.equal(state.discard.length, 2);
+  assertDeckInvariant(state);
 
   assert.equal(projectForPlayer(state, 'h').situationText !== null, true);
   assert.equal(projectForPlayer(state, 'p3').situationText, null);
   assert.equal(projectForPlayer(state, 'p2').situationText, null);
 
-  // After advancing from the 2nd situation, situations reshuffle seamlessly.
+  // Advancing from the 2nd situation reshuffles seamlessly.
   const reshuffled = advanceTurn(state, 'h');
   assert.ok(reshuffled.toast);
   state = reshuffled.state;

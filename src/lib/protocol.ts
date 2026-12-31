@@ -8,6 +8,16 @@ export interface PlayerPublic {
   isHost: boolean;
 }
 
+export interface TableCard {
+  id: string; // unique play instance id for animations
+  cardId: string;
+  playerId: string;
+  playerName: string;
+  angle: number; // subtle tilt in degrees
+  jitterX: number; // subtle % offset
+  jitterY: number; // subtle % offset
+}
+
 export interface ClientGameState {
   phase: GamePhase;
   mode: GameMode;
@@ -21,12 +31,14 @@ export interface ClientGameState {
   deckCount: number;
   packCount: number;
   handIds: string[];
+  table: TableCard[];
   toast?: { id: number; text: string };
 }
 
 export type ClientMessage =
   | { type: 'hello'; playerId: string; name: string }
   | { type: 'discard'; cardId: string }
+  | { type: 'clear_table' }
   | { type: 'next_situation' }
   | { type: 'request_card'; cardId: string }
   | { type: 'ping' };

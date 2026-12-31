@@ -1,4 +1,10 @@
-import type { ClientGameState, GameMode, GamePhase, PlayerPublic } from './protocol.ts';
+import type {
+  ClientGameState,
+  GameMode,
+  GamePhase,
+  PlayerPublic,
+  TableCard,
+} from './protocol.ts';
 
 export const HAND_SIZE = 6;
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -18,6 +24,8 @@ export interface RoomState {
   allCardIds: string[];
   players: PlayerRecord[];
   hands: Record<string, string[]>;
+  table: TableCard[];
+  tablePlaySeq: number;
   deck: string[];
   discard: string[];
   allSituations: string[];
@@ -82,6 +90,8 @@ export function createRoomState(params: {
       },
     ],
     hands: {},
+    table: [],
+    tablePlaySeq: 0,
     deck: [],
     discard: [],
     allSituations: [...params.allSituations],
@@ -123,7 +133,7 @@ function drawFromDeck(
     reshuffled = true;
   }
 
-  // Avoid immediately giving back the exact card the player just discarded if alternatives exist.
+  // Avoid immediately giving back the exact card the player just played if alternatives exist.
   if (avoidCardId !== null && nextDeck.length > 1 && nextDeck[0] === avoidCardId) {
     const swapIdx = nextDeck.findIndex((id, i) => i > 0 && id !== avoidCardId);
     if (swapIdx > 0) {
@@ -165,6 +175,12 @@ function drawSituation(
   return { text, deck: nextDeck, discard: nextDiscard, reshuffled };
 }
 
+function naturalCardAngle(index: number, rng: () => number): number {
+  const baseSign = index % 2 === 0 ? -1 : 1;
+  const magnitude = 2 + rng() * 4.5; // 2..6.5 deg natural toss tilt
+  return Math.round(baseSign * magnitude * 10) / 10;
+}
+
 export function setRoomMode(state: RoomState, mode: GameMode): RoomState {
   if (state.phase !== 'lobby') return state;
   return { ...state, mode };
@@ -176,11 +192,13 @@ export function setPackCards(state: RoomState, allCardIds: string[]): RoomState 
 }
 
 export function renamePlayer(state: RoomState, playerId: string, name: string): RoomState {
+  const clean = sanitizeName(name);
   return {
     ...state,
     players: state.players.map((p) =>
       p.id === playerId ? { ...p, name: sanitizeName(name, p.name) } : p,
     ),
+    table: state.table.map((t) => (t.playerId === playerId ? { ...t, playerName: clean } : t)),
   };
 }
 
@@ -199,12 +217,14 @@ export function joinOrReconnectPlayer(
 ): StateActionResult {
   const existing = state.players.find((p) => p.id === playerId);
   if (existing) {
+    const updatedName = sanitizeName(rawName, existing.name);
     const updated: RoomState = {
       ...state,
       players: state.players.map((p) =>
-        p.id === playerId
-          ? { ...p, name: sanitizeName(rawName, p.name), connected: true }
-          : p,
+        p.id === playerId ? { ...p, name: updatedName, connected: true } : p,
+      ),
+      table: state.table.map((t) =>
+        t.playerId === playerId ? { ...t, playerName: updatedName } : t,
       ),
     };
     return { state: updated };
@@ -219,7 +239,6 @@ export function joinOrReconnectPlayer(
     };
   }
 
-  // Late join during active game: deal up to HAND_SIZE unique free cards from deck/discard.
   let deck = [...state.deck];
   let discard = [...state.discard];
   const hand: string[] = [];
@@ -351,6 +370,8 @@ export function startGame(state: RoomState, rng: () => number = Math.random): St
       ...state,
       phase: 'playing',
       hands,
+      table: [],
+      tablePlaySeq: 0,
       deck,
       discard: [],
       situationDeck,
@@ -362,6 +383,10 @@ export function startGame(state: RoomState, rng: () => number = Math.random): St
   };
 }
 
+/**
+ * Plays a card from the player's hand onto the shared table and immediately
+ * deals one replacement card from the shared deck (reshuffling discard if empty).
+ */
 export function discardCard(
   state: RoomState,
   playerId: string,
@@ -372,7 +397,8 @@ export function discardCard(
     return { state, error: 'Игра ещё не началась.' };
   }
   const hand = state.hands[playerId];
-  if (!hand) {
+  const player = state.players.find((p) => p.id === playerId);
+  if (!hand || !player) {
     return { state, error: 'Игрок не найден.' };
   }
   const cardIdx = hand.indexOf(cardId);
@@ -380,9 +406,9 @@ export function discardCard(
     return { state };
   }
 
-  // Keep the played card in the discard pool so it cannot be re-dealt until deck reshuffles.
+  // Keep the played card on the table (not in discard yet) so it stays visible
+  // and cannot be re-dealt while still lying on the table.
   const drawn = drawFromDeck(state.deck, state.discard, cardId, rng);
-  const nextDiscard = [...drawn.discard, cardId];
   const nextHand = [...hand];
 
   if (drawn.cardId) {
@@ -391,11 +417,24 @@ export function discardCard(
     nextHand.splice(cardIdx, 1);
   }
 
+  const nextSeq = state.tablePlaySeq + 1;
+  const tableEntry: TableCard = {
+    id: `t${nextSeq}-${cardId}`,
+    cardId,
+    playerId,
+    playerName: player.name,
+    angle: naturalCardAngle(state.table.length, rng),
+    jitterX: Math.round((rng() - 0.5) * 6),
+    jitterY: Math.round((rng() - 0.5) * 6),
+  };
+
   let next: RoomState = {
     ...state,
     hands: { ...state.hands, [playerId]: nextHand },
+    table: [...state.table, tableEntry],
+    tablePlaySeq: nextSeq,
     deck: drawn.deck,
-    discard: nextDiscard,
+    discard: drawn.discard,
   };
 
   if (drawn.reshuffled) {
@@ -405,6 +444,19 @@ export function discardCard(
   }
 
   return { state: next };
+}
+
+/**
+ * Sweeps all cards currently on the table into the discard pile for a fresh round.
+ */
+export function clearTable(state: RoomState): RoomState {
+  if (state.table.length === 0) return state;
+  const playedIds = state.table.map((t) => t.cardId);
+  return {
+    ...state,
+    table: [],
+    discard: [...state.discard, ...playedIds],
+  };
 }
 
 export function advanceTurn(
@@ -421,22 +473,23 @@ export function advanceTurn(
     return { state, error: 'Передать ход может только текущий читающий или хост.' };
   }
 
+  const swept = clearTable(state);
   const nextReaderIndex =
-    state.players.length > 0 ? (state.readerIndex + 1) % state.players.length : 0;
+    swept.players.length > 0 ? (swept.readerIndex + 1) % swept.players.length : 0;
 
-  const discardWithPrev = state.currentSituation
-    ? [...state.situationDiscard, state.currentSituation]
-    : [...state.situationDiscard];
+  const discardWithPrev = swept.currentSituation
+    ? [...swept.situationDiscard, swept.currentSituation]
+    : [...swept.situationDiscard];
 
   const drawn = drawSituation(
-    state.situationDeck,
+    swept.situationDeck,
     discardWithPrev,
-    state.currentSituation,
+    swept.currentSituation,
     rng,
   );
 
   let next: RoomState = {
-    ...state,
+    ...swept,
     readerIndex: nextReaderIndex,
     situationDeck: drawn.deck,
     situationDiscard: drawn.discard,
@@ -476,6 +529,7 @@ export function projectForPlayer(state: RoomState, playerId: string): ClientGame
     deckCount: state.deck.length,
     packCount: state.allCardIds.length,
     handIds: [...(state.hands[playerId] ?? [])],
+    table: state.table.map((t) => ({ ...t })),
     toast: state.lastToast ?? undefined,
   };
 }

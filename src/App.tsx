@@ -3,6 +3,7 @@ import { ArrowLeft, Play, Users } from 'lucide-react';
 import { SITUATIONS } from './data/situations.ts';
 import {
   advanceTurn,
+  clearTable,
   createRoomState,
   discardCard,
   generateRoomCode,
@@ -37,7 +38,13 @@ import {
   HostPeerController,
   type ConnectionStatus,
 } from './lib/p2p.ts';
-import type { ClientGameState, ClientMessage, GameMode, HostMessage } from './lib/protocol.ts';
+import type {
+  ClientGameState,
+  ClientMessage,
+  GameMode,
+  HostMessage,
+  TableCard,
+} from './lib/protocol.ts';
 import { useWakeLock } from './lib/useWakeLock.ts';
 import { HostLobby } from './components/HostLobby.tsx';
 import { HandView } from './components/HandView.tsx';
@@ -95,6 +102,7 @@ export function App() {
 
   // Fullscreen & modals
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  const [previewTableCard, setPreviewTableCard] = useState<TableCard | null>(null);
   const [confirmLeave, setConfirmLeave] = useState(false);
 
   // Toast
@@ -167,7 +175,11 @@ export function App() {
         room.phase === 'playing' &&
         (!sendCardsToPlayerId || sendCardsToPlayerId === player.id)
       ) {
-        for (const cardId of projected.handIds) {
+        const neededIds = new Set<string>([
+          ...projected.handIds,
+          ...projected.table.map((t) => t.cardId),
+        ]);
+        for (const cardId of neededIds) {
           void controller.sendCardToPlayer(player.id, cardId);
         }
       }
@@ -213,7 +225,8 @@ export function App() {
 
       if (msg.type === 'request_card') {
         const hand = room.hands[playerId] ?? [];
-        if (hand.includes(msg.cardId)) {
+        const onTable = room.table.some((t) => t.cardId === msg.cardId);
+        if (hand.includes(msg.cardId) || onTable) {
           void controller?.sendCardToPlayer(playerId, msg.cardId);
         }
         return;
@@ -226,7 +239,7 @@ export function App() {
         setHostRoom(res.state);
         saveHostSession(res.state);
 
-        // Broadcast updated counts/state without re-sending every image in everyone's hand.
+        // Broadcast updated state, send replacement card to player, and send played table card to everyone else.
         if (controller) {
           for (const p of res.state.players) {
             if (p.isHost) continue;
@@ -234,6 +247,9 @@ export function App() {
               type: 'state',
               state: projectForPlayer(res.state, p.id),
             });
+            if (p.id !== playerId) {
+              void controller.sendCardToPlayer(p.id, msg.cardId);
+            }
           }
           const nextHand = res.state.hands[playerId] ?? [];
           for (const cid of nextHand) {
@@ -245,6 +261,23 @@ export function App() {
         if (res.state.lastToast && res.state.lastToast.id > lastSeenToastIdRef.current) {
           lastSeenToastIdRef.current = res.state.lastToast.id;
           showToast(res.state.lastToast.text);
+        }
+        return;
+      }
+
+      if (msg.type === 'clear_table') {
+        const next = clearTable(room);
+        hostRoomRef.current = next;
+        setHostRoom(next);
+        saveHostSession(next);
+        if (controller) {
+          for (const p of next.players) {
+            if (p.isHost) continue;
+            controller.sendToPlayer(p.id, {
+              type: 'state',
+              state: projectForPlayer(next, p.id),
+            });
+          }
         }
         return;
       }
@@ -347,6 +380,8 @@ export function App() {
       }
       const restored: RoomState = {
         ...savedHost,
+        table: savedHost.table ?? [],
+        tablePlaySeq: savedHost.tablePlaySeq ?? 0,
         allSituations: SITUATIONS,
         players: savedHost.players.map((p) => (p.isHost ? { ...p, connected: true } : { ...p, connected: false })),
       };
@@ -427,8 +462,12 @@ export function App() {
               lastSeenToastIdRef.current = msg.state.toast.id;
               showToast(msg.state.toast.text);
             }
-            // Fallback retry if host push for a card didn't arrive shortly.
-            for (const cid of msg.state.handIds) {
+            // Fallback retry if host push for any hand or table card didn't arrive shortly.
+            const neededIds = [
+              ...msg.state.handIds,
+              ...(msg.state.table ?? []).map((t) => t.cardId),
+            ];
+            for (const cid of neededIds) {
               if (!cardUrlsRef.current[cid] && !requestedCardsRef.current.has(cid)) {
                 requestedCardsRef.current.add(cid);
                 window.setTimeout(() => {
@@ -621,6 +660,7 @@ export function App() {
             type: 'state',
             state: projectForPlayer(res.state, p.id),
           });
+          void hostPeerRef.current.sendCardToPlayer(p.id, cardId);
         }
       }
       if (res.state.lastToast && res.state.lastToast.id > lastSeenToastIdRef.current) {
@@ -634,6 +674,31 @@ export function App() {
       clientPeerRef.current?.send({ type: 'discard', cardId });
     }
   }, [role, selectedCardId, selfId, showToast]);
+
+  const handleClearTable = useCallback(() => {
+    setPreviewTableCard(null);
+    if (role === 'host') {
+      const room = hostRoomRef.current;
+      if (!room) return;
+      const next = clearTable(room);
+      hostRoomRef.current = next;
+      setHostRoom(next);
+      saveHostSession(next);
+      if (hostPeerRef.current) {
+        for (const p of next.players) {
+          if (p.isHost) continue;
+          hostPeerRef.current.sendToPlayer(p.id, {
+            type: 'state',
+            state: projectForPlayer(next, p.id),
+          });
+        }
+      }
+      return;
+    }
+    if (role === 'client') {
+      clientPeerRef.current?.send({ type: 'clear_table' });
+    }
+  }, [role]);
 
   const handleNextSituation = useCallback(() => {
     if (role === 'host') {
@@ -670,6 +735,7 @@ export function App() {
   const leaveCompletely = useCallback(() => {
     setConfirmLeave(false);
     setSelectedCardId(null);
+    setPreviewTableCard(null);
     if (role === 'host') {
       hostPeerRef.current?.destroy();
       hostPeerRef.current = null;
@@ -893,6 +959,8 @@ export function App() {
           isHost={role === 'host'}
           status={status}
           onOpenCard={(cardId) => setSelectedCardId(cardId)}
+          onOpenTableCard={(entry) => setPreviewTableCard(entry)}
+          onClearTable={handleClearTable}
           onNextSituation={handleNextSituation}
           onLeaveRequest={() => setConfirmLeave(true)}
         />
@@ -902,7 +970,15 @@ export function App() {
         <FullscreenCard
           imageUrl={cardUrls[selectedCardId] ?? null}
           onBack={() => setSelectedCardId(null)}
-          onDiscard={handleDiscardSelected}
+          onNext={handleDiscardSelected}
+        />
+      )}
+
+      {previewTableCard && (
+        <FullscreenCard
+          imageUrl={cardUrls[previewTableCard.cardId] ?? null}
+          authorName={previewTableCard.playerName}
+          onBack={() => setPreviewTableCard(null)}
         />
       )}
 
