@@ -3,6 +3,7 @@ import { ArrowLeft, Play, Users } from 'lucide-react';
 import { SITUATIONS } from './data/situations.ts';
 import {
   advanceTurn,
+  castVote,
   clearTable,
   createRoomState,
   discardCard,
@@ -269,6 +270,27 @@ export function App() {
         return;
       }
 
+      if (msg.type === 'vote') {
+        const res = castVote(room, playerId, msg.tableCardId);
+        if (res.error) {
+          controller?.sendToPlayer(playerId, { type: 'error', message: res.error });
+          return;
+        }
+        hostRoomRef.current = res.state;
+        setHostRoom(res.state);
+        saveHostSession(res.state);
+        if (controller) {
+          for (const p of res.state.players) {
+            if (p.isHost) continue;
+            controller.sendToPlayer(p.id, {
+              type: 'state',
+              state: projectForPlayer(res.state, p.id),
+            });
+          }
+        }
+        return;
+      }
+
       if (msg.type === 'clear_table') {
         const next = clearTable(room);
         hostRoomRef.current = next;
@@ -386,6 +408,7 @@ export function App() {
         ...savedHost,
         table: savedHost.table ?? [],
         tablePlaySeq: savedHost.tablePlaySeq ?? 0,
+        votes: savedHost.votes ?? {},
         allSituations: SITUATIONS,
         players: savedHost.players.map((p) => (p.isHost ? { ...p, connected: true } : { ...p, connected: false })),
       };
@@ -689,6 +712,43 @@ export function App() {
     playCard(cardId);
   }, [playCard, selectedCardId]);
 
+  const handleVoteCard = useCallback(
+    (entry: TableCard) => {
+      try {
+        navigator.vibrate?.(12);
+      } catch {
+        // ignore unsupported vibration API
+      }
+
+      if (role === 'host') {
+        const room = hostRoomRef.current;
+        if (!room) return;
+        const res = castVote(room, selfId, entry.id);
+        if (res.error) {
+          showToast(res.error);
+          return;
+        }
+        hostRoomRef.current = res.state;
+        setHostRoom(res.state);
+        saveHostSession(res.state);
+        if (hostPeerRef.current) {
+          for (const p of res.state.players) {
+            if (p.isHost) continue;
+            hostPeerRef.current.sendToPlayer(p.id, {
+              type: 'state',
+              state: projectForPlayer(res.state, p.id),
+            });
+          }
+        }
+        return;
+      }
+      if (role === 'client') {
+        clientPeerRef.current?.send({ type: 'vote', tableCardId: entry.id });
+      }
+    },
+    [role, selfId, showToast],
+  );
+
   const handleClearTable = useCallback(() => {
     setPreviewTableCard(null);
     if (role === 'host') {
@@ -784,6 +844,16 @@ export function App() {
 
   const selectedCardStillValid =
     selectedCardId !== null && activeGameView?.handIds.includes(selectedCardId);
+
+  const votingOpen = Boolean(
+    activeGameView &&
+      activeGameView.players.length > 0 &&
+      activeGameView.table.length >= activeGameView.players.length,
+  );
+  const previewCardStillOnTable =
+    previewTableCard && activeGameView?.table.some((t) => t.id === previewTableCard.id)
+      ? previewTableCard
+      : null;
 
   return (
     <div className="app-shell">
@@ -975,6 +1045,7 @@ export function App() {
           onOpenCard={(cardId) => setSelectedCardId(cardId)}
           onPlayCard={playCard}
           onOpenTableCard={(entry) => setPreviewTableCard(entry)}
+          onVoteCard={handleVoteCard}
           onClearTable={handleClearTable}
           onNextSituation={handleNextSituation}
           onLeaveRequest={() => setConfirmLeave(true)}
@@ -990,10 +1061,24 @@ export function App() {
         />
       )}
 
-      {previewTableCard && (
+      {previewCardStillOnTable && activeGameView && (
         <FullscreenCard
-          imageUrl={cardUrls[previewTableCard.cardId] ?? null}
-          authorName={previewTableCard.playerName}
+          imageUrl={cardUrls[previewCardStillOnTable.cardId] ?? null}
+          authorName={previewCardStillOnTable.playerName}
+          voteInfo={
+            votingOpen
+              ? {
+                  count: Object.values(activeGameView.votes).filter(
+                    (id) => id === previewCardStillOnTable.id,
+                  ).length,
+                  isMyVote: activeGameView.votes[selfId] === previewCardStillOnTable.id,
+                  canVote:
+                    activeGameView.players.length === 1 ||
+                    previewCardStillOnTable.playerId !== selfId,
+                  onVote: () => handleVoteCard(previewCardStillOnTable),
+                }
+              : undefined
+          }
           onBack={() => setPreviewTableCard(null)}
         />
       )}

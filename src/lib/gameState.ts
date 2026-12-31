@@ -26,6 +26,7 @@ export interface RoomState {
   hands: Record<string, string[]>;
   table: TableCard[];
   tablePlaySeq: number;
+  votes: Record<string, string>; // voterPlayerId -> tableCard.id
   deck: string[];
   discard: string[];
   allSituations: string[];
@@ -92,6 +93,7 @@ export function createRoomState(params: {
     hands: {},
     table: [],
     tablePlaySeq: 0,
+    votes: {},
     deck: [],
     discard: [],
     allSituations: [...params.allSituations],
@@ -307,6 +309,8 @@ export function removePlayer(state: RoomState, playerId: string): RoomState {
 
   const players = state.players.filter((p) => p.id !== playerId);
   const discard = [...state.discard, ...removedHand];
+  const nextVotes = { ...state.votes };
+  delete nextVotes[playerId];
 
   let readerIndex = 0;
   if (players.length > 0) {
@@ -322,6 +326,7 @@ export function removePlayer(state: RoomState, playerId: string): RoomState {
     ...state,
     players,
     hands: nextHands,
+    votes: nextVotes,
     discard,
     readerIndex,
   };
@@ -372,6 +377,7 @@ export function startGame(state: RoomState, rng: () => number = Math.random): St
       hands,
       table: [],
       tablePlaySeq: 0,
+      votes: {},
       deck,
       discard: [],
       situationDeck,
@@ -450,14 +456,57 @@ export function discardCard(
 }
 
 /**
+ * Voting unlocks once every player currently in the room has placed a card on the table.
+ */
+export function isVotingOpen(state: Pick<RoomState, 'table' | 'players'>): boolean {
+  return state.players.length > 0 && state.table.length >= state.players.length;
+}
+
+/**
+ * Casts, switches, or toggles off a player's vote for a card on the table.
+ */
+export function castVote(
+  state: RoomState,
+  voterId: string,
+  tableCardId: string,
+): StateActionResult {
+  if (state.phase !== 'playing') {
+    return { state, error: 'Игра ещё не началась.' };
+  }
+  if (!state.players.some((p) => p.id === voterId)) {
+    return { state, error: 'Игрок не найден.' };
+  }
+  if (!isVotingOpen(state)) {
+    return { state, error: 'Голосование откроется, когда все положат карты.' };
+  }
+  const target = state.table.find((t) => t.id === tableCardId);
+  if (!target) {
+    return { state, error: 'Карта не найдена на столе.' };
+  }
+  if (state.players.length >= 2 && target.playerId === voterId) {
+    return { state, error: 'За свою карту голосовать нельзя.' };
+  }
+
+  const nextVotes = { ...state.votes };
+  if (nextVotes[voterId] === tableCardId) {
+    delete nextVotes[voterId];
+  } else {
+    nextVotes[voterId] = tableCardId;
+  }
+
+  return { state: { ...state, votes: nextVotes } };
+}
+
+/**
  * Sweeps all cards currently on the table into the discard pile for a fresh round.
  */
 export function clearTable(state: RoomState): RoomState {
-  if (state.table.length === 0) return state;
+  if (state.table.length === 0 && Object.keys(state.votes).length === 0) return state;
   const playedIds = state.table.map((t) => t.cardId);
   return {
     ...state,
     table: [],
+    votes: {},
     discard: [...state.discard, ...playedIds],
   };
 }
@@ -533,6 +582,7 @@ export function projectForPlayer(state: RoomState, playerId: string): ClientGame
     packCount: state.allCardIds.length,
     handIds: [...(state.hands[playerId] ?? [])],
     table: state.table.map((t) => ({ ...t })),
+    votes: { ...state.votes },
     toast: state.lastToast ?? undefined,
   };
 }

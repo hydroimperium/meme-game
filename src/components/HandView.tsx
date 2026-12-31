@@ -13,6 +13,7 @@ interface HandViewProps {
   onOpenCard: (cardId: string) => void;
   onPlayCard: (cardId: string) => void;
   onOpenTableCard: (entry: TableCard) => void;
+  onVoteCard: (entry: TableCard) => void;
   onClearTable: () => void;
   onNextSituation: () => void;
   onLeaveRequest: () => void;
@@ -26,6 +27,7 @@ export function HandView({
   onOpenCard,
   onPlayCard,
   onOpenTableCard,
+  onVoteCard,
   onClearTable,
   onNextSituation,
   onLeaveRequest,
@@ -110,12 +112,13 @@ export function HandView({
 
         <TableArena
           mode={game.mode}
+          selfId={game.selfId}
+          playerCount={game.players.length}
           table={game.table}
+          votes={game.votes}
           cardUrls={cardUrls}
-          onOpenTableCard={(cardId) => {
-            const entry = game.table.find((t) => t.cardId === cardId);
-            if (entry) onOpenTableCard(entry);
-          }}
+          onOpenTableCard={onOpenTableCard}
+          onVoteCard={onVoteCard}
           onClearTable={onClearTable}
         />
 

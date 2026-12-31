@@ -32,12 +32,14 @@ export interface ClientGameState {
   packCount: number;
   handIds: string[];
   table: TableCard[];
+  votes: Record<string, string>; // voterPlayerId -> tableCard.id
   toast?: { id: number; text: string };
 }
 
 export type ClientMessage =
   | { type: 'hello'; playerId: string; name: string }
   | { type: 'discard'; cardId: string }
+  | { type: 'vote'; tableCardId: string }
   | { type: 'clear_table' }
   | { type: 'next_situation' }
   | { type: 'request_card'; cardId: string }

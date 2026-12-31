@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import {
   HAND_SIZE,
   advanceTurn,
+  castVote,
   clearTable,
   createRoomState,
   discardCard,
+  isVotingOpen,
   joinOrReconnectPlayer,
   movePlayer,
   projectForPlayer,
@@ -235,4 +237,54 @@ test('physical mode never leaks situations', () => {
   const view = projectForPlayer(state, 'h');
   assert.equal(view.readerId, null);
   assert.equal(view.situationText, null);
+});
+
+test('voting unlocks after all players place cards, blocks self-vote, switches/toggles, and clears on new round', () => {
+  let state = createRoomState({
+    code: 'VOTE',
+    hostId: 'h',
+    hostName: 'Артём',
+    mode: 'physical',
+    allCardIds: makeIds(30),
+    allSituations: [],
+  });
+  state = joinOrReconnectPlayer(state, 'p2', 'Дима').state;
+  state = joinOrReconnectPlayer(state, 'p3', 'Саня').state;
+  state = startGame(state).state;
+
+  // Before all 3 throw, voting is locked.
+  state = discardCard(state, 'h', state.hands.h[0]).state;
+  state = discardCard(state, 'p2', state.hands.p2[0]).state;
+  assert.equal(isVotingOpen(state), false);
+  const earlyVote = castVote(state, 'h', state.table[1].id);
+  assert.ok(earlyVote.error);
+
+  // 3rd player throws -> voting opens.
+  state = discardCard(state, 'p3', state.hands.p3[0]).state;
+  assert.equal(isVotingOpen(state), true);
+
+  const hCard = state.table.find((t) => t.playerId === 'h')!.id;
+  const p2Card = state.table.find((t) => t.playerId === 'p2')!.id;
+  const p3Card = state.table.find((t) => t.playerId === 'p3')!.id;
+
+  // Cannot vote for own card with 2+ players.
+  const selfVote = castVote(state, 'h', hCard);
+  assert.ok(selfVote.error);
+
+  // Cast, switch, and toggle off vote.
+  state = castVote(state, 'h', p2Card).state;
+  assert.equal(state.votes.h, p2Card);
+
+  state = castVote(state, 'h', p3Card).state;
+  assert.equal(state.votes.h, p3Card);
+
+  state = castVote(state, 'p2', p3Card).state;
+  assert.equal(state.votes.p2, p3Card);
+
+  state = castVote(state, 'h', p3Card).state;
+  assert.equal(state.votes.h, undefined);
+
+  // Clearing table resets votes too.
+  state = clearTable(state);
+  assert.deepEqual(state.votes, {});
 });
