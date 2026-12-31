@@ -97,6 +97,13 @@ test('playing a card puts it on the shared table with author name, keeps uniquen
   assert.equal(state.discard.length, 0);
   assertDeckInvariant(state);
 
+  // Player cannot place a second card on the table in the same round.
+  const blocked = discardCard(state, 'h', state.hands.h[1]);
+  assert.ok(blocked.error);
+  assert.equal(blocked.state.table.length, 1);
+  assert.equal(blocked.state.deck.length, 1);
+  assertDeckInvariant(blocked.state);
+
   // Second play by p2 adds a second card to table.
   const secondPlayed = state.hands.p2[2];
   res = discardCard(state, 'p2', secondPlayed);
@@ -112,9 +119,10 @@ test('playing a card puts it on the shared table with author name, keeps uniquen
   assert.deepEqual(state.discard, [firstPlayed, secondPlayed]);
   assertDeckInvariant(state);
 
-  // Next play triggers reshuffle of discard.
+  // After table clears, player can play again (triggers reshuffle of discard).
   const thirdPlayed = state.hands.h[1];
   res = discardCard(state, 'h', thirdPlayed);
+  assert.equal(res.error, undefined);
   state = res.state;
   assert.ok(res.toast);
   assert.equal(state.table.length, 1);

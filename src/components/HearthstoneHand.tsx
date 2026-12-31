@@ -3,28 +3,35 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 interface HearthstoneHandProps {
   handIds: string[];
   cardUrls: Record<string, string>;
+  canPlay: boolean;
   onOpenCard: (cardId: string) => void;
+  onPlayCard: (cardId: string) => void;
 }
 
 const SCRUB_MOVE_THRESHOLD = 9;
 const HOLD_PREVIEW_MS = 160;
-const DRAG_UP_OPEN_THRESHOLD = 105;
+const SWIPE_UP_PLAY_THRESHOLD = 85;
 
-export function HearthstoneHand({ handIds, cardUrls, onOpenCard }: HearthstoneHandProps) {
+export function HearthstoneHand({
+  handIds,
+  cardUrls,
+  canPlay,
+  onOpenCard,
+  onPlayCard,
+}: HearthstoneHandProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
-  const [willOpenOnRelease, setWillOpenOnRelease] = useState(false);
+  const [pullUpState, setPullUpState] = useState<'none' | 'play' | 'blocked'>('none');
 
   const gestureRef = useRef<{
     pointerId: number;
     startX: number;
     startY: number;
-    startTime: number;
     startIndex: number;
     scrubbing: boolean;
     moved: boolean;
     currentIndex: number;
-    pullUpOpen: boolean;
+    pullUpPlay: boolean;
     holdTimer: number | null;
   } | null>(null);
 
@@ -80,12 +87,11 @@ export function HearthstoneHand({ handIds, cardUrls, onOpenCard }: HearthstoneHa
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
-      startTime: performance.now(),
       startIndex,
       scrubbing: false,
       moved: false,
       currentIndex: startIndex,
-      pullUpOpen: false,
+      pullUpPlay: false,
       holdTimer,
     };
   };
@@ -107,15 +113,21 @@ export function HearthstoneHand({ handIds, cardUrls, onOpenCard }: HearthstoneHa
     }
 
     if (g.scrubbing) {
-      const idx = indexFromClientX(e.clientX);
-      if (idx !== g.currentIndex || activeIndex !== idx) {
-        g.currentIndex = idx;
-        setActiveIndex(idx);
+      const pulledUp = g.startY - e.clientY > SWIPE_UP_PLAY_THRESHOLD;
+      // Lock the selected card while pulling straight up so slight thumb drift doesn't swap cards.
+      if (!pulledUp) {
+        const idx = indexFromClientX(e.clientX);
+        if (idx !== g.currentIndex || activeIndex !== idx) {
+          g.currentIndex = idx;
+          setActiveIndex(idx);
+        }
+      } else if (activeIndex !== g.currentIndex) {
+        setActiveIndex(g.currentIndex);
       }
-      const up = g.startY - e.clientY > DRAG_UP_OPEN_THRESHOLD;
-      if (up !== g.pullUpOpen) {
-        g.pullUpOpen = up;
-        setWillOpenOnRelease(up);
+
+      if (pulledUp !== g.pullUpPlay) {
+        g.pullUpPlay = pulledUp;
+        setPullUpState(pulledUp ? (canPlay ? 'play' : 'blocked') : 'none');
       }
     }
   };
@@ -125,17 +137,19 @@ export function HearthstoneHand({ handIds, cardUrls, onOpenCard }: HearthstoneHa
     if (!g || g.pointerId !== e.pointerId) return;
     clearHoldTimer();
 
-    const cardToOpen =
-      !cancelled && (g.pullUpOpen || (!g.moved && !g.scrubbing))
-        ? handIds[g.currentIndex] ?? null
-        : null;
+    const shouldPlay = !cancelled && g.pullUpPlay && canPlay;
+    const shouldOpen = !cancelled && !g.moved && !g.scrubbing;
+    const cardId = handIds[g.currentIndex] ?? null;
 
     gestureRef.current = null;
     setActiveIndex(null);
-    setWillOpenOnRelease(false);
+    setPullUpState('none');
 
-    if (cardToOpen) {
-      onOpenCard(cardToOpen);
+    if (!cardId) return;
+    if (shouldPlay) {
+      onPlayCard(cardId);
+    } else if (shouldOpen) {
+      onOpenCard(cardId);
     }
   };
 
@@ -146,10 +160,13 @@ export function HearthstoneHand({ handIds, cardUrls, onOpenCard }: HearthstoneHa
 
   return (
     <div className="hand-dock" aria-label="Твоя рука мемов">
-      {/* Hearthstone-style floating enlarged preview right above the fanned hand */}
       <div
         className={`hand-preview ${activeCardId ? 'hand-preview--visible' : ''} ${
-          willOpenOnRelease ? 'hand-preview--ready' : ''
+          pullUpState === 'play'
+            ? 'hand-preview--ready'
+            : pullUpState === 'blocked'
+              ? 'hand-preview--blocked'
+              : ''
         }`}
         aria-hidden="true"
       >
@@ -162,7 +179,12 @@ export function HearthstoneHand({ handIds, cardUrls, onOpenCard }: HearthstoneHa
             )}
           </div>
         )}
-        {willOpenOnRelease && <span className="hand-preview__hint">Отпусти — открыть</span>}
+        {pullUpState === 'play' && <span className="hand-preview__hint">Отпусти — положить</span>}
+        {pullUpState === 'blocked' && (
+          <span className="hand-preview__hint hand-preview__hint--muted">
+            Ты уже положил карту
+          </span>
+        )}
       </div>
 
       <div

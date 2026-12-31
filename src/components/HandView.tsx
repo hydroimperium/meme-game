@@ -11,6 +11,7 @@ interface HandViewProps {
   isHost: boolean;
   status: ConnectionStatus;
   onOpenCard: (cardId: string) => void;
+  onPlayCard: (cardId: string) => void;
   onOpenTableCard: (entry: TableCard) => void;
   onClearTable: () => void;
   onNextSituation: () => void;
@@ -23,6 +24,7 @@ export function HandView({
   isHost,
   status,
   onOpenCard,
+  onPlayCard,
   onOpenTableCard,
   onClearTable,
   onNextSituation,
@@ -31,6 +33,7 @@ export function HandView({
   const [expandSituation, setExpandSituation] = useState(false);
 
   const isReader = game.mode === 'app' && game.readerId === game.selfId && !!game.situationText;
+  const canPlay = !game.table.some((t) => t.playerId === game.selfId);
 
   return (
     <>
@@ -116,7 +119,13 @@ export function HandView({
           onClearTable={onClearTable}
         />
 
-        <HearthstoneHand handIds={game.handIds} cardUrls={cardUrls} onOpenCard={onOpenCard} />
+        <HearthstoneHand
+          handIds={game.handIds}
+          cardUrls={cardUrls}
+          canPlay={canPlay}
+          onOpenCard={onOpenCard}
+          onPlayCard={onPlayCard}
+        />
       </div>
 
       {expandSituation && game.situationText && (

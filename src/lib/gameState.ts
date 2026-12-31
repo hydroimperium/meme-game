@@ -401,6 +401,9 @@ export function discardCard(
   if (!hand || !player) {
     return { state, error: 'Игрок не найден.' };
   }
+  if (state.table.some((t) => t.playerId === playerId)) {
+    return { state, error: 'Ты уже положил карту в этом раунде.' };
+  }
   const cardIdx = hand.indexOf(cardId);
   if (cardIdx < 0) {
     return { state };

@@ -800,6 +800,11 @@ button:disabled {
   transform: scale(1.04);
 }
 
+.hand-preview--blocked .hand-preview__frame {
+  border-color: var(--border-strong);
+  opacity: 0.8;
+}
+
 .hand-preview__img {
   width: 100%;
   height: 100%;
@@ -817,6 +822,12 @@ button:disabled {
   border-radius: 999px;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
   animation: fadeSlideIn 0.14s ease both;
+}
+
+.hand-preview__hint--muted {
+  background: var(--surface-2);
+  color: var(--muted);
+  border: 1px solid var(--border-strong);
 }
 
 .meme-tile__skeleton {

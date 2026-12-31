@@ -1,15 +1,22 @@
 import { useEffect } from 'react';
-import { ArrowLeft, ArrowRight } from 'lucide-react';
+import { ArrowLeft, ArrowUp } from 'lucide-react';
 import { useWakeLock } from '../lib/useWakeLock.ts';
 
 interface FullscreenCardProps {
   imageUrl: string | null;
   authorName?: string | null;
+  canPlay?: boolean;
   onBack: () => void;
-  onNext?: () => void;
+  onPlay?: () => void;
 }
 
-export function FullscreenCard({ imageUrl, authorName, onBack, onNext }: FullscreenCardProps) {
+export function FullscreenCard({
+  imageUrl,
+  authorName,
+  canPlay = true,
+  onBack,
+  onPlay,
+}: FullscreenCardProps) {
   useWakeLock(true);
 
   useEffect(() => {
@@ -34,17 +41,22 @@ export function FullscreenCard({ imageUrl, authorName, onBack, onNext }: Fullscr
 
       <div
         className={`fullscreen-card__actions ${
-          onNext ? '' : 'fullscreen-card__actions--single'
+          onPlay ? '' : 'fullscreen-card__actions--single'
         }`}
       >
         <button type="button" className="btn btn--secondary" onClick={onBack}>
           <ArrowLeft size={18} />
           Назад
         </button>
-        {onNext && (
-          <button type="button" className="btn btn--primary" onClick={onNext}>
-            Далее
-            <ArrowRight size={18} />
+        {onPlay && (
+          <button
+            type="button"
+            className="btn btn--primary"
+            disabled={!canPlay}
+            onClick={onPlay}
+          >
+            <ArrowUp size={18} />
+            {canPlay ? 'Положить' : 'Уже на столе'}
           </button>
         )}
       </div>
